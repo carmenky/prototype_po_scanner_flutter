@@ -2,7 +2,7 @@
     "site_list_title": "Sites constructions",
     "report": {
         "new_report": "Nouveau Rapport de Chantier",
-        "enter_site_name": "Entrez le nom du site",
+        "select_project": "Sélectionner un projet",
         "site_name": "Nom du site",
         "date": "Date",
         "climate": {
