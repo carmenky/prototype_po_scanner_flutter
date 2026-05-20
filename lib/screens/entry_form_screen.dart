@@ -1,16 +1,14 @@
 import 'dart:io';
-import 'dart:convert';
-
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:easy_localization/easy_localization.dart';
-import 'package:supabase_flutter/supabase_flutter.dart' hide User;
-import 'dart:convert';
-
 import 'package:prototype_po_scanner/models/daily_report_model.dart';
 import 'package:prototype_po_scanner/models/user_model.dart';
 import 'package:prototype_po_scanner/services/image_service.dart';
 import 'package:prototype_po_scanner/services/database_helper.dart';
+import 'package:prototype_po_scanner/services/sync_service.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide User;
+import 'package:uuid/uuid.dart';
 
 class EntryFormScreen extends StatefulWidget {
   final List<String>? initialImages;
@@ -29,7 +27,11 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
   final ImageService _imageService = ImageService();
 
   late DailyReportModel _formData;
+  String? _selectedProjectId;
+  String _selectedSiteName = '';
+  String _selectedSiteLocation = '';
 
+  List<Map<String, dynamic>> _projects = [];
   List<Map<String, dynamic>> _staff = [];
   List<Map<String, dynamic>> _materials = [];
   List<Map<String, dynamic>> _equipments = [];
@@ -38,10 +40,21 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
   @override
   void initState() {
     super.initState();
+
+    // 🚧 MOCK DATA FOR PROTOTYPING 🚧
+    // TODO: Replace with App user when login screen is built
+    final testUser = AppUser(
+      userId: const Uuid().v4(),
+      username: 'tifaky',
+      fullName: "tifaky",
+    );
+
     _formData = DailyReportModel(
+      reportId: const Uuid().v4(), // Generate a unique ID for this report
       date: DateTime.now(),
-      author: User(userId: "1", username: 'tifaky', fullName: "tifaky"),
-      siteName: "report.site_name".tr(),
+      author: testUser,
+      selectedProjectId: '',
+      siteName: '',
       imagePaths: widget.initialImages ?? [],
     );
 
@@ -50,34 +63,38 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
 
   Future<void> _initAppData() async {
     // 1. INSTANT LOAD: Get data from local SQLite cache using the generic method
-    // final p = await DatabaseHelper.instance.getMasterCache('cache_projects');
+    final p = await DatabaseHelper.instance.getMasterCache('cache_projects');
     final s = await DatabaseHelper.instance.getMasterCache('cache_staff');
     final m = await DatabaseHelper.instance.getMasterCache('cache_materials');
-    final e = await DatabaseHelper.instance.getMasterCache('cache_assets');
+    final e = await DatabaseHelper.instance.getMasterCache('cache_equipment');
 
     // Update the UI immediately so the user doesn't wait
     if (mounted) {
       setState(() {
+        _projects = p;
         _staff = s;
         _materials = m;
         _equipments = e;
       });
     }
 
-    // 2. SILENT UPDATE: Try to fetch fresh data from Supabase in the background
+    // Try to fetch fresh data from Supabase in the background
     try {
       final supabase = Supabase.instance.client;
 
-      final freshProjects = await supabase.from('projects').select('id, name');
+      final freshProjects = await supabase
+          .from('projects')
+          .select('id, name, address')
+          .eq('is_active', true); // Only active projects
       final freshStaff = await supabase
           .from('staff')
-          .select('id, full_name, employment_type');
+          .select('id, full_name, employment_type, agency_name, role');
       final freshMaterials = await supabase
           .from('materials')
-          .select('id, name, current_stock');
+          .select('id, name, current_stock, unit');
       final freshEquipments = await supabase
-          .from('assets')
-          .select('id, model, is_internal, renter_name');
+          .from('equipment')
+          .select('id, internal_code, model, status, renter_name, is_internal');
 
       // 3. Update Local SQLite Cache using the generic save method
       await DatabaseHelper.instance.saveMasterCache(
@@ -90,16 +107,17 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
         freshMaterials,
       );
       await DatabaseHelper.instance.saveMasterCache(
-        'cache_assets',
+        'cache_equipment',
         freshEquipments,
       );
 
-      // 4. Update UI again if the user is still on the screen
+      // Update UI again if the user is still on the screen
       if (mounted) {
         setState(() {
           _staff = freshStaff;
           _materials = freshMaterials;
           _equipments = freshEquipments;
+          _projects = freshProjects;
         });
       }
     } catch (e) {
@@ -260,7 +278,6 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                               : nameController.text,
                           type: selectedType,
                           hoursWorked: hours,
-                          isOvertime: isOvertime,
                           agencyName: selectedType == EmploymentType.external
                               ? agencyController.text
                               : null,
@@ -327,7 +344,7 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                             "report.sections.resources.equipment.select_equipment"
                                 .tr(),
                       ),
-                      value: selectedEquipmentId,
+                      initialValue: selectedEquipmentId,
                       items: _equipments.map((e) {
                         return DropdownMenuItem<String>(
                           value: e['id'] as String,
@@ -409,7 +426,7 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
   void _addTransportLog() async {
     String selectedType = "8x4";
     int count = 1;
-    final TextEditingController _workController = TextEditingController();
+    final TextEditingController workController = TextEditingController();
 
     await showDialog(
       context: context,
@@ -432,7 +449,7 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                   ),
                   const SizedBox(height: 15),
                   TextField(
-                    controller: _workController,
+                    controller: workController,
                     decoration: InputDecoration(
                       labelText: "transport.work_label".tr(),
                     ),
@@ -476,14 +493,14 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                 ),
                 ElevatedButton(
                   onPressed: () {
-                    if (_workController.text.isNotEmpty) {
+                    if (workController.text.isNotEmpty) {
                       setState(() {
                         _formData.transportLogs = [
                           ..._formData.transportLogs,
                           TransportLog(
                             type: selectedType,
                             tripCount: count,
-                            workDescription: _workController.text.trim(),
+                            workDescription: workController.text.trim(),
                           ),
                         ];
                       });
@@ -685,36 +702,31 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
     );
   }
 
-  void _submitForm() async {
-    if (!_formKey.currentState!.validate()) return;
-    _formKey.currentState!.save();
+  void _saveReport() async {
+    if (_formKey.currentState!.validate()) {
+      _formKey.currentState!.save();
 
-    try {
-      // 1. Prepare data
-      final String jsonPayload = jsonEncode(_formData.toJson());
+      try {
+        final db = await DatabaseHelper.instance.database;
+        await db.insert('local_reports', _formData.toSqliteJson());
 
-      // 2. Async operation (The "Async Gap" happens here)
-      await DatabaseHelper.instance.insertReport({
-        'project_id': _formData.siteName,
-        'report_date': _formData.date.toIso8601String(),
-        'payload': jsonPayload,
-        'is_synced': 0,
-      });
+        SyncService().syncReportToCloud(_formData);
 
-      // 3. GUARD: Check if the widget is still in the tree before using context
-      if (!mounted) return;
-
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('messages.report_saved'.tr())));
-
-      Navigator.pop(context);
-    } catch (e) {
-      // Also guard error feedback
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
-      );
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('messages.report_saved'.tr()),
+            backgroundColor: Colors.green,
+          ),
+        );
+        Navigator.pop(context); // Close the screen instantly
+      } catch (e) {
+        debugPrint("Error saving report: $e");
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+        );
+      }
     }
   }
 
@@ -728,18 +740,86 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // Site name
-            TextFormField(
+            // Project Selection Dropdown
+            DropdownButtonFormField<String>(
               decoration: InputDecoration(
-                labelText: 'report.site_name'.tr(),
-                border: OutlineInputBorder(),
+                labelText: 'report.select_project'.tr(),
+                border: const OutlineInputBorder(),
+                icon: _projects.isEmpty
+                    ? const Icon(Icons.warning, color: Colors.red)
+                    : const Icon(Icons.business),
               ),
+              initialValue: _selectedProjectId,
+              items: _projects.map((project) {
+                return DropdownMenuItem<String>(
+                  value: project['id'] as String,
+                  child: Text(project['name']! as String),
+                );
+              }).toList(),
+              onChanged: (newValue) {
+                if (newValue != null) {
+                  // Find the full project map from the SQLite cache
+                  final selectedProject = _projects.firstWhere(
+                    (p) => p['id'] == newValue,
+                  );
+
+                  setState(() {
+                    _selectedProjectId = newValue;
+                    _selectedSiteName = selectedProject['name'] as String;
+                    // Provide a fallback just in case the location is null in the database
+                    _selectedSiteLocation =
+                        selectedProject['address'] as String? ??
+                        'No location provided';
+
+                    // Update your data model
+                    _formData.siteName = _selectedSiteName;
+                    _formData.selectedProjectId = newValue;
+                  });
+                }
+              },
               validator: (value) =>
-                  value!.isEmpty ? 'report.enter_site_name'.tr() : null,
-              onSaved: (value) => _formData.siteName = value!,
+                  value == null ? 'report.error_select_project'.tr() : null,
             ),
-            const SizedBox(height: 16), // Blank Divider
-            // Date and Climate
+
+            const SizedBox(height: 16),
+
+            // Read-Only Site Name
+            if (_selectedSiteName.isNotEmpty) ...[
+              Padding(
+                // Minimal horizontal padding to align nicely with the dropdown above
+                padding: const EdgeInsets.symmetric(horizontal: 4.0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Site Location
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(
+                          Icons.location_on,
+                          color: Colors.grey,
+                          size: 24,
+                        ),
+                        const SizedBox(
+                          width: 16,
+                        ), // Match indentation with the domain icon above
+                        Expanded(
+                          child: Text(
+                            _selectedSiteLocation,
+                            style: TextStyle(
+                              fontSize: 15,
+                              color: Colors.grey.shade700,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ), // const SizedBox(height: 10),
+            ],
+
             Row(
               children: [
                 Expanded(
@@ -834,15 +914,6 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
                             "${worker.hoursWorked}h",
                             style: const TextStyle(fontWeight: FontWeight.bold),
                           ),
-                          if (worker.isOvertime)
-                            Text(
-                              "report.sections.resources.labor.overtime".tr(),
-                              style: const TextStyle(
-                                color: Colors.red,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
                         ],
                       ),
                       onLongPress: () =>
@@ -1063,7 +1134,7 @@ class _EntryFormScreenState extends State<EntryFormScreen> {
             ),
             const SizedBox(height: 40),
             ElevatedButton(
-              onPressed: _submitForm,
+              onPressed: _saveReport,
               style: ElevatedButton.styleFrom(
                 minimumSize: const Size(double.infinity, 50),
               ),

@@ -145,7 +145,7 @@ class _ScannerPageState extends State<ScannerPage> {
           ),
           if (_isLoading)
             Container(
-              color: Colors.black.withOpacity(0.3),
+              color: Colors.black.withValues(),
               child: Center(child: CircularProgressIndicator()),
             ),
         ],

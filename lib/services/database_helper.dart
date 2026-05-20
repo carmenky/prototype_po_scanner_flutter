@@ -30,25 +30,33 @@ class DatabaseHelper {
   Future _createDB(Database db, int version) async {
     await db.execute('''
       CREATE TABLE local_reports (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        project_id TEXT,        -- UUID from projects table
-        report_date TEXT,
-        payload TEXT,           -- The JSON from DailyReportModel
+        report_id TEXT PRIMARY KEY, --TEXT for UUIDs
+        date TEXT,
+        author TEXT,
+        climate TEXT,
+        site_name TEXT, 
+        project_id TEXT, 
+        labor_entries TEXT, 
+        equipments TEXT, 
+        consumable_materials TEXT, 
+        transport_logs TEXT, 
+        image_paths TEXT, 
+        tasks_completed TEXT, 
         is_synced INTEGER DEFAULT 0
       )
     ''');
 
     await db.execute(
-      'CREATE TABLE cache_projects (id TEXT PRIMARY KEY, name TEXT)',
+      'CREATE TABLE cache_projects (id TEXT PRIMARY KEY, name TEXT, address TEXT, is_active INTEGER)',
     );
     await db.execute(
-      'CREATE TABLE cache_staff (id TEXT PRIMARY KEY, full_name TEXT, employment_type TEXT)',
+      'CREATE TABLE cache_staff (id TEXT PRIMARY KEY, full_name TEXT, employment_type TEXT, agency_name TEXT, role TEXT)',
     );
     await db.execute(
-      'CREATE TABLE cache_materials (id TEXT PRIMARY KEY, name TEXT, current_stock REAL)',
+      'CREATE TABLE cache_materials (id TEXT PRIMARY KEY, name TEXT, current_stock REAL, unit TEXT)',
     );
     await db.execute(
-      'CREATE TABLE cache_assets (id TEXT PRIMARY KEY, model TEXT, is_internal INTEGER, renter_name TEXT)',
+      'CREATE TABLE cache_equipment (id TEXT PRIMARY KEY, model TEXT, internal_code TEXT, status TEXT, renter_name TEXT, is_internal INTEGER)',
     );
   }
 
